@@ -26,7 +26,7 @@ app.secret_key = _load_env_value('DASHBOARD_SECRET_KEY') or secrets.token_hex(32
 
 # No fallback: if it's missing from ~/.env_trading, nobody can log in
 DASHBOARD_PASSWORD = _load_env_value('DASHBOARD_PASSWORD')
-SESSION_DAYS = 30
+SESSION_DAYS = 365
 
 LOGIN_HTML = """<!DOCTYPE html>
 <html lang="en">
