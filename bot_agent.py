@@ -47,10 +47,11 @@ EDITABLE = ['trader.py', 'crypto_trader.py', 'retrain.py', 'sentiment.py', 'cryp
             'lab_engine.py', 'lab_data.py', 'champion_trader.py', 'CLAUDE.md', 'README.md']
 PROTECTED = ['weekly_review.py', 'trade_tally.py', 'lab.py', 'auto_adjust.py', 'weekly_email.py',
              'bot_agent.py', 'auto_commit.sh', 'run_trader_et.sh', 'logts.sh', 'champion.json',
-             '.gitignore', '.env_trading']
+             'current_setup.json', '.gitignore', '.env_trading']
 READ_ONLY_DATA = ['weekly_reviews.json', 'lab_state.json', 'champion.json', 'model_info.json',
                   'crypto_model_info.json', 'milestones.json', 'auto_adjust_state.json',
-                  'agent_history.json', 'performance.json', 'stock_highwater.json', 'champion_state.json']
+                  'agent_history.json', 'performance.json', 'stock_highwater.json', 'champion_state.json',
+                  'current_setup.json']
 LOGS = ['trader.log', 'crypto.log', 'portfolio.log', 'retrain.log', 'lab.log', 'champion.log',
         'auto_adjust.log', 'weekly_review.log', 'email.log', 'auto_commit.log', 'sentiment.log',
         'stock_sentiment.log', 'milestone.log', 'agent.log']

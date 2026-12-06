@@ -1,0 +1,6 @@
+{
+  "start": "2026-12-07",
+  "description": "Stock and crypto buys paused, spare cash held in SPY, SPY 200-day exit off (5% trailing stop and VIX>40 exit kept), legacy_ml champion",
+  "rule": "Owner-approved 2026-12-06. The bot is measured against SPY from the last close before 'start'. Move 'start' only for a big strategy change (stock buys restarted, a lab champion promoted, the SPY rules changed), set before seeing results, and add the old one to 'history'. Only the owner changes this file.",
+  "history": []
+}

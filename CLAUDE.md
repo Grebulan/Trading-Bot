@@ -17,6 +17,7 @@ An algorithmic trading bot running on a Raspberry Pi. Uses the **Alpaca paper tr
 | `lab.py`, `lab_engine.py`, `lab_data.py` | Strategy lab: weekly search, backtests, shadow trading, promotion (see below) |
 | `champion_trader.py` | Trades the lab's champion strategy (leverage/shorts allowed) |
 | `champion.json`, `lab_state.json` | Current champion; challengers, everything tested, lessons |
+| `current_setup.json` | Start date of the current strategy setup (owner-set, 2026-12-06: `2026-12-07`). The review, weekly email and `/review` page show "Since current setup" (bot vs SPY from the last close before that date) next to "Since start" (the full record since March). Move `start` only for a big strategy change (buys restarted, champion promoted, SPY rules changed), before seeing results, and put the old one in `history`. Protected from the agent |
 | `trade_tally.py` | Every ML stock trade since 2026-10-04 vs leaving the money in SPY, with each exit reason and how many times the stop override held it (from `performance.json`). Run it directly for a table; also feeds the weekly review |
 | `milestones.json` | Portfolio history (Sharpe, returns, positions) |
 | `stock_highwater.json` | Peak prices for trailing stops |
@@ -91,7 +92,7 @@ An algorithmic trading bot running on a Raspberry Pi. Uses the **Alpaca paper tr
 
 ## Self-improvement agent (2026-11-08)
 The owner delegated decisions to the bot: they are not a trader and want it to act on its own recommendations. `bot_agent.py` runs Claude (Opus 5.5) through the API with its own narrow tools: read code, data and logs; edit `EDITABLE` files; create new `.py` files; `run_backtest`; `run_checks`; `finish`.
-- **Protected, the scorekeeping:** `weekly_review.py`, `trade_tally.py`, `lab.py` (promotion rules), `auto_adjust.py`, `weekly_email.py`, `bot_agent.py`, the shell scripts and `champion.json`. These stop the bot grading its own homework.
+- **Protected, the scorekeeping:** `weekly_review.py`, `trade_tally.py`, `lab.py` (promotion rules), `auto_adjust.py`, `weekly_email.py`, `bot_agent.py`, the shell scripts, `champion.json` and `current_setup.json` (added 2026-12-06). These stop the bot grading its own homework.
 - **Protected lines:** the paper-trading URLs, backtest costs, the 1.95× leverage cap and the stock and crypto `has_edge` bars (crypto pinned 2026-11-18, including `CRYPTO_MIN_BEST_ITER = 10`).
 - **Off limits:** it can never read `~/.env_trading`.
 - **Before anything is kept,** compile, new pylint errors, imports of `trader`/`crypto_trader`, and dry runs of lab, champion (current champion and a leveraged long/short test strategy) and auto-adjust must all pass. Otherwise every change is reverted from `.agent_backup/`.
@@ -138,6 +139,7 @@ The bot can change a few of its own settings in `trader.py`, through `auto_adjus
 - Target Sharpe > 1.0 before considering real money.
 
 ## Current performance (last updated 2026-12-06)
+- **Two scores from 2026-12-06 (owner's request):** the strategy changed a lot since March, so the bot is now also measured "since current setup" (from 7 Dec, see `current_setup.json`). At the time of the change the bot trailed SPY from every start date: since March −7.9% vs SPY +6.9–9.1%, since 4 Oct −14.7% vs −5.4%, since 8 Nov −2.2% vs −1.0%. "Since start" stays as the full record.
 - Portfolio: **$92,149** (−7.9% since March vs SPY +9.1%); Sharpe −1.72
 - ML stock trades since 2026-10-04: all 18 closed, −$9,298 vs leaving the money in SPY (3 of 18 beat SPY), −$11,807 in plain dollars
 - Stock model: `live_rule_test` said HAS EDGE this week (98 trades, +2.9% ±1.2% over random) after four NO EDGE weeks (+1.5% to +1.9%). It is most likely noise from a much smaller evaluation model (82 trees); see above. Forward test of paused signals: about −25% vs SPY in total. Crypto: no edge, buys paused

@@ -1707,7 +1707,7 @@ REVIEW_HTML = """
 
     {% if perf and not perf.error %}
     <div class="grid">
-      {% for label, key in [('Since start', 'since_start'), ('Since SPY strategy', 'since_spy_strategy'), ('Last 4 weeks', 'last_4_weeks'), ('Last week', 'last_week')] %}
+      {% for label, key in [('Since current setup', 'since_current_setup'), ('Since start', 'since_start'), ('Since SPY strategy', 'since_spy_strategy'), ('Last 4 weeks', 'last_4_weeks'), ('Last week', 'last_week')] %}
         {% set p = perf[key] %}{% if p %}
         <div class="stat">
           <div class="label">{{ label }}</div>

@@ -1,0 +1,11 @@
+*.json
+*.joblib
+*.log
+__pycache__/
+*.pyc
+.env_trading
+!features.json
+!crypto_features.json
+!champion.json
+!current_setup.json
+.agent_backup/

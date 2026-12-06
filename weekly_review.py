@@ -25,6 +25,7 @@ REVIEWS_FILE = f'{HOME}/weekly_reviews.json'
 LOG_STATE_FILE = f'{HOME}/weekly_review_logstate.json'   # how far each log was read by the last review
 MODEL        = 'claude-opus-5-5'
 SPY_STRATEGY_START = datetime(2026, 6, 30).date()   # first SPY-default buy
+SETUP_FILE   = f'{HOME}/current_setup.json'   # owner-set start of the current strategy setup (2026-12-06)
 LOGS = {   # log file -> how often cron should write to it (hours), for staleness checks
     'trader.log':          24 * 3,   # weekdays only, so allow a weekend gap
     'crypto.log':          2,
@@ -77,7 +78,10 @@ def pct(a, b):
 def spy_return_since(start_date):
     spy = yf.download('SPY', start=start_date.isoformat(), interval='1d',
                       progress=False, auto_adjust=True)
-    closes = spy['Close'].squeeze().dropna()
+    closes = spy['Close']
+    if hasattr(closes, 'columns'):      # yfinance gives a one-column frame; squeeze() breaks on 1 row
+        closes = closes.iloc[:, 0]
+    closes = closes.dropna()
     return pct(float(closes.iloc[0]), float(closes.iloc[-1]))
 
 
@@ -98,6 +102,18 @@ def gather_performance(api):
         return {'bot_pct': pct(base[1], equity), 'spy_pct': spy_return_since(base[0]),
                 'from': base[0].isoformat()}
 
+    def since_current_setup():
+        # Measured from the last close BEFORE the setup's start date, so its first day counts.
+        setup = read_json(SETUP_FILE, None)
+        if not setup or not setup.get('start'):
+            return None
+        start = datetime.strptime(setup['start'], '%Y-%m-%d').date()
+        before = [(d, e) for d, e in pts if d < start]
+        base = before[-1] if before else pts[0]
+        return {'bot_pct': pct(base[1], equity), 'spy_pct': spy_return_since(base[0]),
+                'from': base[0].isoformat(), 'setup_start': setup['start'],
+                'description': setup.get('description', '')}
+
     positions = []
     for p in api.list_positions():
         mv = float(p.market_value)
@@ -117,6 +133,9 @@ def gather_performance(api):
                         'from': start_date.isoformat(), 'start_equity': start_eq},
         # SPY-default strategy began 2026-06-30; before that the portfolio was ML picks + cash
         'since_spy_strategy': bot_vs_spy(since=SPY_STRATEGY_START),
+        # Owner-set start of the current strategy setup (current_setup.json): the fairest test of
+        # the bot as it now runs. since_start stays as the account's full record.
+        'since_current_setup': since_current_setup(),
         'last_4_weeks': bot_vs_spy(28),
         'last_week': bot_vs_spy(7),
         'positions': positions,
@@ -283,7 +302,10 @@ and they want a frank, plain-English assessment, not cheerleading.
 Your job:
 - Compare the bot to simply holding SPY over the same periods. Since 2026-06-30 spare cash has been
   parked in SPY by default (since_spy_strategy); before that the portfolio was ML picks plus cash, so
-  separate gaps that opened before vs after that change. Most of the portfolio sits in SPY by design, so ask whether the ML-driven part (stocks/crypto picks) is adding anything.
+  separate gaps that opened before vs after that change. since_current_setup measures the bot from the start of
+  its current strategy setup (set by the owner in current_setup.json, with a description); treat it as
+  the main test of the bot as it now runs, still report since_start as the full record, and flag that a
+  short since_current_setup period says little. Most of the portfolio sits in SPY by design, so ask whether the ML-driven part (stocks/crypto picks) is adding anything.
 - Check model health. A model accuracy is only meaningful against its baseline: if the info file has
   baseline_accuracy / buy_precision (crypto) or pick_hit_rate (stocks) / random_buy_hit_rate / has_edge,
   judge it on those. For stocks, live_rule_test is the honest measure (real trades under the bot's own

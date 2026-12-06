@@ -104,6 +104,7 @@ def build(env):
     adjust = read_json(f'{HOME}/auto_adjust_state.json', {})
 
     lw, l4, ss = perf['last_week'], perf['last_4_weeks'], perf['since_start']
+    cs = perf.get('since_current_setup')
     html = ['<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:720px;'
             'margin:0 auto;color:#222;line-height:1.45">',
             f'<h1 style="font-size:21px;margin:0 0 4px">Trading bot — week to {datetime.now():%d %b %Y}</h1>',
@@ -112,11 +113,15 @@ def build(env):
     # Performance
     rows = [[label, coloured(p['bot_pct']), coloured(p['spy_pct']),
              coloured(None if p['bot_pct'] is None or p['spy_pct'] is None else p['bot_pct'] - p['spy_pct'])]
-            for label, p in (('This week', lw), ('Last 4 weeks', l4), (f"Since start ({ss['from']})", ss))]
+            for label, p in (('This week', lw), ('Last 4 weeks', l4),
+                             *(((f"Since current setup ({cs['setup_start']})", cs),) if cs else ()),
+                             (f"Since start ({ss['from']})", ss))]
     html.append(section('Performance',
         f'<p style="margin:4px 0"><b style="font-size:20px">${perf["equity"]:,.0f}</b> &nbsp; '
         f'Sharpe ratio {sharpe if sharpe is not None else "—"} <span style="color:#666">(target above 1.0)</span></p>'
-        + table(['', 'Bot', 'SPY', 'Difference'], rows)))
+        + table(['', 'Bot', 'SPY', 'Difference'], rows)
+        + (f'<p style="font-size:13px;color:#666;margin:6px 0 0">Current setup: {escape(cs["description"])}.</p>'
+           if cs and cs.get('description') else '')))
 
     # Review verdict
     if review:
