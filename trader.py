@@ -77,6 +77,9 @@ VIX_BUY_THRESHOLD = 28  # skip buys when volatility is elevated
 # SPY default position — holds spare cash when no stock signals are firing
 SPY_TRAIL_STOP  = 0.05   # 5% trailing stop — conservative given SPY is majority of portfolio
 SPY_VIX_CRASH   = 40     # hard sell if VIX spikes above this (sudden crash)
+SPY_BEAR_EXIT   = False  # sell SPY / skip SPY buys when SPY is below its 200-day MA. Turned off
+                         # 2026-12-06 (owner decision): 1994-now backtest cost ~2.6 pts/yr vs holding
+                         # (halved the worst drop). Set True to restore.
 SPY_MIN_RESERVE = 2000   # always keep this much cash free
 STOCK_POSITION_PCT = 0.08  # target size of each ML stock buy, as a share of equity
 
@@ -472,7 +475,7 @@ def run():
 
     # --- Index default position (SPY) ---
     # Hold spare cash when no individual stock signals are firing. Exits on
-    # its own trailing stop, VIX crash spike, or bear regime (200-day MA).
+    # its own trailing stop, VIX crash spike, or bear regime (200-day MA, only if SPY_BEAR_EXIT).
     print("\n📊 Index default position (SPY)")
     try:
         spy_price = float(get_features('SPY')['Close'].iloc[-1])
@@ -557,7 +560,8 @@ def run():
             else:
                 try_buy()
 
-        manage_default('SPY', spy_price, spy_budget, SPY_TRAIL_STOP, SPY_VIX_CRASH, not mkt['SPY_Regime'])
+        manage_default('SPY', spy_price, spy_budget, SPY_TRAIL_STOP, SPY_VIX_CRASH,
+                       SPY_BEAR_EXIT and not mkt['SPY_Regime'])
 
     except Exception as e:
         print(f"  ❌ Index default position error: {e}")
