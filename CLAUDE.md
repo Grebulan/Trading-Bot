@@ -76,6 +76,18 @@ An algorithmic trading bot running on a Raspberry Pi. Uses the **Alpaca paper tr
   | 200-day exit with a 1% buffer either side (`spy200_band`) | 6.1% | 11.6% | −16.8% / −9.7% | 0.22 / 0.63 |
 
   A buffer against whipsaw made it **worse** in both periods, so it was not added to `trader.py`. The bigger finding: the 200-day exit halves the worst drops but lags holding SPY by about 3 points a year in 2015–22 and 6.5 in 2023–now, with a lower Sharpe in both. The live hourly version flips more often than this daily backtest, so it probably costs more. Removing it would be a risk-increasing change to the account's main position, so it was left for the weekly review and owner to decide (see the agent's 2026-12-06 report). Not changed: `trader.py`.
+- **Longer test of the 200-day rule, 1994–now (2026-12-06, one-off yfinance script, total return with dividends, 5 bps a side, checked daily at the close):**
+
+  | Period | Hold SPY: yearly growth / worst drop | 200-day exit (cash at 0%) | 200-day exit (cash earns T-bill rate) |
+  |---|---|---|---|
+  | 1994–99 boom | 23.2% / −19% | 17.9% / −15% | 18.4% / −15% |
+  | 2000–09, two crashes | −1.0% / −55% | 1.1% / −29% | 2.1% / −23% |
+  | 2010–19 bull | 13.5% / −19% | 8.2% / −21% | 8.3% / −21% |
+  | 2020–now | 14.1% / −34% | 9.9% / −21% | 10.4% / −19% |
+  | **Whole 1994–now** | **10.6% / −55%** | **8.0% / −29%** | **8.5% / −24%** |
+
+  The rule won only in the 2000s decade (by 2–3 points a year) and lagged by 4–5 points a year in every other decade. Over the whole period it cost about 2.1–2.6 points a year but roughly halved the worst drop (−55% → −24/−29%). It switched about 6.6 times a year. Adding the VIX>40 exit made no difference or was slightly worse.
+- **Hourly vs once-a-day checking (2026-12-06), on the ~2 years of hourly SPY data (Sep 2024–4 Dec 2026), $100k, dividends ignored, using the same live-price-in-the-average method as `trader.py`:** hold SPY $128,373; rule checked every hour $116,611 (26 buys and sells); rule checked only at the close $117,256 (10). Hourly checking flips about 2.5 times as often but cost only ~$650 more over two years. Nearly all the cost is the rule itself (~$11k behind holding), not how often it is checked. Not changed: `trader.py`; the owner is deciding.
 
 ## Self-improvement agent (2026-11-08)
 The owner delegated decisions to the bot: they are not a trader and want it to act on its own recommendations. `bot_agent.py` runs Claude (Opus 5.5) through the API with its own narrow tools: read code, data and logs; edit `EDITABLE` files; create new `.py` files; `run_backtest`; `run_checks`; `finish`.
