@@ -36,6 +36,7 @@ BORROW_FEE      = 0.005   # yearly, on short value (easy-to-borrow names)
 MIN_PRICE       = 5.0
 MIN_DOLLAR_VOL  = 5e6     # 20-day median, stock universes only
 RISK_FREE       = 0.04
+REGIME_BAND     = 0.01    # spy200_band: SPY must close 1% above/below its 200-day average to flip
 MAX_GROSS_LIVE  = 1.95    # Reg-T overnight limit is 2x
 
 
@@ -102,8 +103,27 @@ class Lab:
         dollar_vol = (self.close * data['Volume']).rolling(20).median()
         self.liquid = (self.close >= MIN_PRICE) & (dollar_vol >= MIN_DOLLAR_VOL)
         spy = self.close['SPY']
-        self.spy_bull = (spy > spy.rolling(200).mean())
+        ma200 = spy.rolling(200).mean()
+        self.spy_bull = (spy > ma200)
+        self.spy_band = self._band_regime(spy, ma200, REGIME_BAND)
         self._signals, self._masks = {}, {}
+
+    @staticmethod
+    def _band_regime(spy, ma, band):
+        """(2026-12-06) 200-day rule with a buffer: turns bullish only once SPY closes more than
+        `band` above its 200-day average and bearish only once it closes more than `band` below;
+        in between it keeps its previous state. Stops flip-flopping when SPY hovers at the average."""
+        s, m = spy.values, ma.values
+        out = np.zeros(len(s), dtype=bool)
+        state = False
+        for j in range(len(s)):
+            if np.isfinite(s[j]) and np.isfinite(m[j]):
+                if s[j] > m[j] * (1 + band):
+                    state = True
+                elif s[j] < m[j] * (1 - band):
+                    state = False
+            out[j] = state
+        return pd.Series(out, index=spy.index)
 
     def signal(self, name):
         if name not in self._signals:
@@ -124,6 +144,8 @@ class Lab:
         n = self.close.shape[1]
         w = np.zeros(n, dtype='float64')
         if cfg['regime'] == 'spy200_cash' and not bool(self.spy_bull.iloc[i]):
+            return w
+        if cfg['regime'] == 'spy200_band' and not bool(self.spy_band.iloc[i]):
             return w
         if score_row is None:
             score_row = self.signal(cfg['signal']).values[i]

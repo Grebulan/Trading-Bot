@@ -78,21 +78,36 @@ def save_cache(cache):
 
 def fetch_via_alpaca(symbol):
     """Alpaca news (same source as stock sentiment). CryptoPanic's free developer API was
-    retired (404 as of 2026-10-04) and yfinance news returns nothing, so this is the main source."""
+    retired (404 as of 2026-10-04) and yfinance news returns nothing, so this is the main source.
+
+    2026-12-06: the 'BTCUSD' form alone returned no articles for every coin for weeks (all scores
+    0.0), while the same endpoint works for stocks. Alpaca's crypto symbols are written 'BTC/USD'
+    elsewhere in its API, so both forms are tried now, and the log says how many articles each
+    returned, so a dead feed shows up plainly in sentiment.log."""
     try:
-        env  = load_env()
-        resp = requests.get(
-            'https://data.alpaca.markets/v1beta1/news',
-            params={'symbols': symbol.replace('/', ''), 'limit': 10, 'sort': 'desc'},
-            headers={'APCA-API-KEY-ID': env['ALPACA_KEY'], 'APCA-API-SECRET-KEY': env['ALPACA_SECRET']},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        headlines = [a['headline'] for a in resp.json().get('news', []) if a.get('headline')]
-        return score_headlines(headlines) if headlines else None
+        env = load_env()
     except Exception as e:
-        print(f"  ⚠️  {symbol}: Alpaca news failed ({e})")
+        print(f"  ⚠️  {symbol}: can't read API keys ({e})")
         return None
+    tried = []
+    for query in (symbol, symbol.replace('/', '')):          # 'BTC/USD', then 'BTCUSD'
+        try:
+            resp = requests.get(
+                'https://data.alpaca.markets/v1beta1/news',
+                params={'symbols': query, 'limit': 10, 'sort': 'desc'},
+                headers={'APCA-API-KEY-ID': env['ALPACA_KEY'], 'APCA-API-SECRET-KEY': env['ALPACA_SECRET']},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            headlines = [a['headline'] for a in resp.json().get('news', []) if a.get('headline')]
+        except Exception as e:
+            tried.append(f"{query}: error {str(e)[:80]}")
+            continue
+        if headlines:
+            return score_headlines(headlines)
+        tried.append(f"{query}: 0 articles")
+    print(f"  ⚠️  {symbol}: Alpaca news returned nothing ({'; '.join(tried)})")
+    return None
 
 def fetch_via_cryptopanic(currency):
     """Try CryptoPanic first."""
@@ -149,6 +164,7 @@ def refresh_all_sentiment():
             score, source = fetch_via_yahoo(symbol), 'Yahoo+FinBERT'
             if not score:
                 print(f"  ⚠️  {symbol}: no headlines from any source — using 0.0")
+                score, source = 0.0, 'no source'
 
         cache[symbol] = {'score': score, 'fetched': now}
         label = '🟢' if score > 0.05 else '🔴' if score < -0.05 else '⚪'

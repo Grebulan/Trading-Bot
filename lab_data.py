@@ -139,7 +139,12 @@ def load_prices():
 
 def universe_mask(u, name, close):
     """Boolean DataFrame (dates x symbols): which symbols are eligible on each date."""
-    members = u.get(name, {})
+    if name == 'spy_only':
+        # (2026-12-06) SPY alone, for testing regime rules like trader.py's SPY default position
+        # with run_backtest (top_k=1). Not in the lab's MENU: random picks would be identical.
+        members = {'SPY': {}}
+    else:
+        members = u.get(name, {})
     cols = [s for s in members if s in close.columns]
     mask = pd.DataFrame(False, index=close.index, columns=close.columns)
     for s in cols:
