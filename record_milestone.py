@@ -10,6 +10,8 @@ import math
 import alpaca_trade_api as tradeapi
 from datetime import datetime
 
+import alpaca_net
+
 MILESTONES_FILE  = '/home/jv/milestones.json'
 MODEL_INFO_FILE  = '/home/jv/model_info.json'
 CRYPTO_INFO_FILE = '/home/jv/crypto_model_info.json'
@@ -49,6 +51,7 @@ def run():
     ENV = load_env()
     api = tradeapi.REST(ENV['ALPACA_KEY'], ENV['ALPACA_SECRET'],
                         'https://paper-api.alpaca.markets', api_version='v2')
+    alpaca_net.harden(api)   # timeouts and safe retries (2026-12-13)
 
     acc       = api.get_account()
     positions = api.list_positions()

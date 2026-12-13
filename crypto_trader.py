@@ -5,6 +5,7 @@ Runs every 2 hours via crontab.
 """
 
 import os
+import sys
 import json
 import joblib
 import requests
@@ -14,6 +15,7 @@ import alpaca_trade_api as tradeapi
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from crypto_sentiment import get_crypto_sentiment
+import alpaca_net
 
 def load_env():
     env = {}
@@ -28,6 +30,7 @@ ENV      = load_env()
 BASE_URL = "https://paper-api.alpaca.markets"
 api      = tradeapi.REST(ENV['ALPACA_KEY'], ENV['ALPACA_SECRET'],
                          BASE_URL, api_version='v2')
+alpaca_net.harden(api)   # 10 s connect / 30 s read timeouts, safe retries (2026-12-13)
 
 model = joblib.load('/home/jv/crypto_model.joblib')
 with open('/home/jv/crypto_features.json') as f:
@@ -377,4 +380,11 @@ def main():
     print(f"{'='*50}\n")
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except alpaca_net.NETWORK_ERRORS as e:
+        # Alpaca unreachable even after retries: the account/position reads come before any order,
+        # and order errors are caught in place_trade, so nothing half-done is left behind.
+        print(f"❌ Alpaca unreachable ({type(e).__name__}) — run stopped, no further orders. "
+              f"Next scheduled run will try again.")
+        sys.exit(1)

@@ -26,6 +26,7 @@ from datetime import datetime
 import numpy as np
 import alpaca_trade_api as tradeapi
 
+import alpaca_net
 import lab_data
 from lab_engine import Lab, MAX_GROSS_LIVE
 from auto_adjust import load_env
@@ -65,6 +66,7 @@ def main():
     env = load_env()
     api = tradeapi.REST(env['ALPACA_KEY'], env['ALPACA_SECRET'], 'https://paper-api.alpaca.markets',
                         api_version='v2')
+    alpaca_net.harden(api)   # 10 s connect / 30 s read timeouts, safe retries (2026-12-13)
     if not api.get_clock().is_open and not dry_run:
         print('  Market closed — nothing to do')
         return
@@ -135,8 +137,12 @@ def main():
         elif abs(diff) >= max(MIN_TRADE, MIN_TRADE_PCT * abs(tgt)):
             orders.append((0 if abs(tgt) < abs(cur) else 1, s, 'adjust', diff))
     placed = 0
+    cut_off = False
     for _, s, kind, amount in sorted(orders):
         px = prices.get(s)
+        if cut_off:
+            print(f'  ⏭️  Skipped {kind} {s} — Alpaca unreachable')
+            continue
         try:
             if kind == 'close':
                 print(f'  ✖️  Close {s} (${amount:,.0f})')
@@ -171,8 +177,16 @@ def main():
                     state['marks'][s] = px
             placed += 1
         except Exception as e:
-            print(f'  ERROR {kind} {s}: {e}')
-    if due and not dry_run:
+            if alpaca_net.unreachable(e):
+                # 2026-12-13: stop here rather than wait ~36 s on every remaining order, and don't
+                # mark the rebalance done, so the next run finishes it instead of waiting a full cycle
+                print(f'  ❌ Alpaca unreachable on {kind} {s} ({type(e).__name__}) — stopping orders')
+                cut_off = True
+            else:
+                print(f'  ERROR {kind} {s}: {e}')
+    if cut_off:
+        print('  ⚠️  Orders cut off by a connection failure — rebalance NOT marked done; next run retries')
+    elif due and not dry_run:
         state['last_rebalance'] = today
     print(f'  {placed} orders {"(dry run)" if dry_run else "placed"}')
     if not dry_run:
@@ -181,4 +195,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except alpaca_net.NETWORK_ERRORS as e:
+        # Clock/account/position reads failed even after retries: nothing has been ordered yet
+        print(f"  ❌ Alpaca unreachable ({type(e).__name__}) — run stopped before any order. "
+              f"Next weekday's run will try again.")
+        sys.exit(1)

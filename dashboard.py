@@ -5,6 +5,7 @@ import joblib
 import pandas as pd
 import yfinance as yf
 import alpaca_trade_api as tradeapi
+import alpaca_net
 from datetime import datetime
 from flask import Flask, render_template_string, request, Response, session, redirect, url_for
 import functools
@@ -334,6 +335,7 @@ SECTORS = {
 TICKER_SECTOR = {t: s for s, tickers in SECTORS.items() for t in tickers}
 
 api          = tradeapi.REST(ENV['ALPACA_KEY'], ENV['ALPACA_SECRET'], BASE_URL, api_version='v2')
+alpaca_net.harden(api)   # timeouts and safe retries, so a page can't hang for minutes (2026-12-13)
 stock_model  = joblib.load('/home/jv/trading_model.joblib')
 crypto_model = joblib.load('/home/jv/crypto_model.joblib')
 

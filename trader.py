@@ -4,6 +4,7 @@ Stock trader with performance logging.
 Runs hourly during market hours via crontab.
 """
 import os
+import sys
 import math
 import time
 import json
@@ -14,6 +15,7 @@ import alpaca_trade_api as tradeapi
 from datetime import datetime
 from newsapi import NewsApiClient
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+import alpaca_net
 
 print("=" * 50)
 print(f"📈 Stock Trader — {datetime.now().strftime('%Y-%m-%d %H:%M')}")
@@ -31,6 +33,7 @@ def load_env():
 ENV      = load_env()
 BASE_URL = "https://paper-api.alpaca.markets"
 api      = tradeapi.REST(ENV['ALPACA_KEY'], ENV['ALPACA_SECRET'], BASE_URL, api_version='v2')
+alpaca_net.harden(api)   # 10 s connect / 30 s read timeouts, safe retries (2026-12-13)
 
 TICKERS = [
     'AAPL','GOOGL','AMZN','PLTR','CRWD',                  # Tech
@@ -564,12 +567,23 @@ def run():
                        SPY_BEAR_EXIT and not mkt['SPY_Regime'])
 
     except Exception as e:
-        print(f"  ❌ Index default position error: {e}")
+        if alpaca_net.unreachable(e):
+            print(f"  ❌ Index default position skipped — Alpaca unreachable ({type(e).__name__})")
+        else:
+            print(f"  ❌ Index default position error: {e}")
 
     print("=" * 50)
     print("✅ Done!")
     print("=" * 50)
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except alpaca_net.NETWORK_ERRORS as e:
+        # Alpaca unreachable even after retries (e.g. the 12 Dec 2026 outage). Errors inside the
+        # per-ticker loop and the SPY section are caught there; this catches the account/position
+        # reads, which come before any order, so the run stops without placing anything further.
+        print(f"❌ Alpaca unreachable ({type(e).__name__}) — run stopped, no further orders. "
+              f"Next scheduled run will try again.")
+        sys.exit(1)
     

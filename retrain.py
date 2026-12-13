@@ -215,6 +215,7 @@ LIVE_TRAIL_STOP  = 0.12   # trader.py STOP_LOSS (trailing from the highest close
 LIVE_TAKE_PROFIT = 0.20   # trader.py TAKE_PROFIT
 LIVE_MAX_HOLD    = 60     # trading days; trader.py has no time exit, this matches the label horizon
 LIVE_VIX_MAX     = 28     # trader.py VIX_BUY_THRESHOLD (buys also need SPY above its 200-day MA)
+TREE_SWEEP       = (80, 120, 200, 250)   # fixed evaluation-model sizes for the diagnostic sweep (2026-12-13)
 
 def simulate_live_exit(o, h, l, c, i, entry=None):
     """Buy at close of bar i (or at `entry`, e.g. an intraday price on that day), exit with
@@ -397,6 +398,31 @@ def retrain_stocks():
     p(f"   Model's gain over random buys: {lr.get('extra_vs_random', 0):+.1%}/trade "
       f"(±{lr.get('standard_error', 0):.1%})  {'✅ HAS EDGE' if has_edge else '⚠️  NO EDGE'}")
 
+    # Tree-count sweep (diagnostic only, 2026-12-13, weekly review): re-run the same live-rule test
+    # with the evaluation model fixed at several sizes, on the same fit data and test window. The
+    # early-stopped size has swung 253 -> 82 -> 117 trees in five weeks, and has_edge only flipped
+    # when the model came out small. If the gain over random holds at every size, the edge is not
+    # an artefact of model size; if it only clears 2 SE at some sizes, it is. has_edge above is
+    # NOT changed by this; nothing reads tree_sweep except people.
+    tree_sweep = []
+    try:
+        for n_trees in TREE_SWEEP:
+            m_n  = make_model(n_trees, early_stop=False)
+            m_n.fit(fit_df[STOCK_FEATURES], fit_df['Target'], verbose=False)
+            lr_n = live_rule_eval(test_df, m_n.predict_proba(test_df[STOCK_FEATURES])[:, 1],
+                                  prices, BUY_CONFIDENCE)
+            row = {'trees': n_trees, 'trades': lr_n['trades'],
+                   'flagged_days': lr_n['flagged_days'],
+                   'extra_vs_random': round(lr_n.get('extra_vs_random', float('nan')), 4),
+                   'standard_error': round(lr_n.get('standard_error', float('nan')), 4),
+                   'clears_2se': bool(lr_n['has_edge'])}
+            tree_sweep.append(row)
+            p(f"   Tree sweep {n_trees:>3} trees: {row['trades']:>3} trades, {row['flagged_days']:,} flagged days, "
+              f"gain over random {row['extra_vs_random']:+.1%} (±{row['standard_error']:.1%})"
+              f"{'  clears 2 SE' if row['clears_2se'] else ''}")
+    except Exception as e:
+        p(f"   Tree sweep failed (diagnostic only): {e}")
+
     # Deploy a model refit on all labelled data (all tickers, incl. the recent test period)
     p("⚡ Refitting on all data for deployment...")
     eval_best_iter = int(model.best_iteration)
@@ -435,6 +461,7 @@ def retrain_stocks():
                 'flagged_after_filters': lr['flagged_after_filters'],
                 'eligible_days':     lr['eligible_days'],
                 'best_iteration':    eval_best_iter,
+                'tree_sweep':        tree_sweep,   # diagnostic only (2026-12-13); has_edge ignores it
                 'rule': 'one position per ticker, 12% trailing stop, +20% TP, 60-day max, SPY>200MA, VIX<=28; '
                         'has_edge needs >=50 trades and extra_vs_random >= 2 standard errors',
             },
