@@ -287,6 +287,147 @@ def live_rule_eval(test_df, proba, prices, buy_confidence):
         **diag,
     }
 
+# ------------------------------------------------------------
+# Paused-signal check (diagnostic only, 2026-12-20, weekly review). The forward test in
+# auto_adjust.py replays the BUY signals trader.py logged while buys were paused ('buys_paused') and
+# compares them with SPY. live_rule_test compares the model with RANDOM buys of the same 24 stocks.
+# This puts the forward signals on the same footing: random buys of all 24 tickers on the same days,
+# entries at the close (as live_rule_eval does), the backtest's close-based SPY>200MA / VIX<=28
+# filters, and a breakdown by week and ticker to show how many independent tests there really are.
+# Nothing reads this except people (weekly review); has_edge and the restart rules ignore it.
+# ------------------------------------------------------------
+SIGNALS_FILE = '/home/jv/performance.json'
+
+def _replay_signals(sigs, prices, spy_c, entry_at_close=False):
+    """Same replay as auto_adjust.forward_test: one position per ticker, trader.py's exits, vs SPY.
+    Entries at the logged intraday price, or at that day's close if entry_at_close."""
+    trades = []
+    for t in sorted({e['symbol'] for e in sigs}):
+        if t not in prices:
+            continue
+        px = prices[t].dropna()
+        o, h, l, c = (px[k].values for k in ('Open', 'High', 'Low', 'Close'))
+        dates = [d.strftime('%Y-%m-%d') for d in px.index]
+        where = {d: k for k, d in enumerate(dates)}
+        held_until = None
+        for e in sorted((e for e in sigs if e['symbol'] == t), key=lambda e: e['time']):
+            day = e['time'][:10]
+            if held_until == 'open' or (held_until and day <= held_until) or day not in where:
+                continue
+            i = where[day]
+            j, ret, hit = simulate_live_exit(o, h, l, c, i,
+                                             entry=None if entry_at_close else float(e['price']))
+            closed = j < len(c) - 1 or (j - i) >= LIVE_MAX_HOLD
+            spy_ret = float(spy_c.asof(px.index[j]) / spy_c.asof(px.index[i]) - 1)
+            trades.append({'symbol': t, 'entry': day, 'vs_spy': ret - spy_ret,
+                           'hit_tp': bool(hit), 'closed': bool(closed)})
+            held_until = dates[j] if closed else 'open'
+    return trades
+
+def _random_buys(days, prices, spy_c):
+    """Buy every ticker at the close of every given day, same exits, vs SPY (live_rule_eval's random)."""
+    out = []
+    for t, px in prices.items():
+        px = px.dropna()
+        o, h, l, c = (px[k].values for k in ('Open', 'High', 'Low', 'Close'))
+        where = {d.strftime('%Y-%m-%d'): k for k, d in enumerate(px.index)}
+        for day in days:
+            i = where.get(day)
+            if i is None or i >= len(c) - 1:
+                continue
+            j, ret, _ = simulate_live_exit(o, h, l, c, i)
+            spy_ret = float(spy_c.asof(px.index[j]) / spy_c.asof(px.index[i]) - 1)
+            out.append({'entry': day, 'vs_spy': ret - spy_ret})
+    return out
+
+def _avg(vals):
+    return round(float(np.mean(vals)), 4) if len(vals) else None
+
+def _summary(rows):
+    v = [r['vs_spy'] for r in rows]
+    return {'trades': len(v), 'avg_vs_spy': _avg(v),
+            'total_vs_spy': round(float(np.sum(v)), 4) if v else 0.0}
+
+def paused_signal_check(prices):
+    try:
+        with open(SIGNALS_FILE) as f:
+            entries = json.load(f)
+    except (OSError, ValueError):
+        return None
+    sigs = [e for e in entries if e.get('asset_type') == 'stock' and e.get('reason') == 'buys_paused'
+            and e.get('price')]
+    if not sigs:
+        return None
+    first = min(e['time'] for e in sigs)[:10]
+    start = (pd.Timestamp(first) - pd.Timedelta(days=420)).strftime('%Y-%m-%d')   # room for the 200-day MA
+
+    def closes(symbol):
+        df = yf.download(symbol, start=start, interval='1d', progress=False)
+        df.columns = [col[0] if isinstance(col, tuple) else col for col in df.columns]
+        return df['Close'].dropna()
+    spy_c, vix_c = closes('SPY'), closes('^VIX')
+    above = spy_c > spy_c.rolling(200).mean()
+
+    def allowed(day):
+        """Would live_rule_eval's filters (daily close: SPY above its 200-day MA, VIX <= 28) allow it?"""
+        ts = pd.Timestamp(day)
+        try:
+            return bool(above.asof(ts)) and float(vix_c.asof(ts)) <= LIVE_VIX_MAX
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def week(day):
+        return pd.Timestamp(day).strftime('%G-W%V')
+
+    trades   = _replay_signals(sigs, prices, spy_c)                 # = auto_adjust's forward test
+    at_close = _replay_signals(sigs, prices, spy_c, entry_at_close=True)
+    for tr in trades:
+        tr['allowed'] = allowed(tr['entry'])
+    rechained = _replay_signals([e for e in sigs if allowed(e['time'][:10])], prices, spy_c)
+    signal_days = sorted({e['time'][:10] for e in sigs})
+    rand = _random_buys(signal_days, prices, spy_c)
+
+    by_week, diffs = [], []
+    for wk in sorted({week(tr['entry']) for tr in at_close} | {week(r['entry']) for r in rand}):
+        m = [tr['vs_spy'] for tr in at_close if week(tr['entry']) == wk]
+        r = [x['vs_spy'] for x in rand if week(x['entry']) == wk]
+        by_week.append({'week': wk, 'trades': len(m), 'avg_vs_spy': _avg(m), 'random_avg_vs_spy': _avg(r),
+                        'signal_days': sum(week(d) == wk for d in signal_days)})
+        if m and r:
+            diffs.append(float(np.mean(m) - np.mean(r)))
+    by_ticker = {}
+    for t in sorted({tr['symbol'] for tr in trades}):
+        v = [tr['vs_spy'] for tr in trades if tr['symbol'] == t]
+        by_ticker[t] = {'trades': len(v), 'avg_vs_spy': _avg(v)}
+
+    m_close = [tr['vs_spy'] for tr in at_close]
+    r_all   = [x['vs_spy'] for x in rand]
+    extra   = float(np.mean(m_close) - np.mean(r_all)) if m_close and r_all else None
+    return {
+        'note': 'diagnostic only (2026-12-20); has_edge and the restart rules ignore it. vs_spy figures '
+                'are fractions per trade. extra_vs_random compares entries at the close with random '
+                'buys of all tickers at the close on the same signal days, like live_rule_test.',
+        'first_signal': first, 'last_signal': max(e['time'] for e in sigs)[:10],
+        'signals_logged': len(sigs), 'signal_days': len(signal_days),
+        'trades': len(trades), 'closed': sum(tr['closed'] for tr in trades),
+        'hit_tp': sum(tr['hit_tp'] for tr in trades),
+        'avg_vs_spy': _avg([tr['vs_spy'] for tr in trades]),          # auto_adjust's number
+        'avg_vs_spy_at_close': _avg(m_close),
+        'random_avg_vs_spy': _avg(r_all),
+        'extra_vs_random': round(extra, 4) if extra is not None else None,
+        'standard_error_per_trade': (round(float(np.std(m_close, ddof=1) / np.sqrt(len(m_close))), 4)
+                                     if len(m_close) > 1 else None),
+        'standard_error_by_week': (round(float(np.std(diffs, ddof=1) / np.sqrt(len(diffs))), 4)
+                                   if len(diffs) > 1 else None),
+        'distinct_entry_days': len({tr['entry'] for tr in trades}),
+        'entry_weeks': len({week(tr['entry']) for tr in trades}),
+        'allowed_by_live_rule_filters': _summary([tr for tr in trades if tr['allowed']]),
+        'not_allowed_by_live_rule_filters': _summary([tr for tr in trades if not tr['allowed']]),
+        'rechained_allowed_signals_only': _summary(rechained),
+        'by_week': by_week,
+        'by_ticker': by_ticker,
+    }
+
 def retrain_stocks():
     p("\n" + "="*50)
     p("📈 RETRAINING STOCK MODEL")
@@ -423,6 +564,34 @@ def retrain_stocks():
     except Exception as e:
         p(f"   Tree sweep failed (diagnostic only): {e}")
 
+    # Paused-signal check (diagnostic only, 2026-12-20): the forward test of 'buys_paused' signals on
+    # live_rule_test's footing (random buys on the same days, close-based filters, by week/ticker).
+    paused_check = None
+    try:
+        paused_check = paused_signal_check(prices)
+        if paused_check:
+            pc = paused_check
+            def pct(x):
+                return 'n/a' if x is None else f"{x:+.1%}"
+            p(f"   Paused signals {pc['first_signal']} to {pc['last_signal']}: {pc['signals_logged']} logged on "
+              f"{pc['signal_days']} days -> {pc['trades']} trades ({pc['closed']} finished, {pc['hit_tp']} hit TP) "
+              f"on {pc['distinct_entry_days']} entry days in {pc['entry_weeks']} weeks")
+            p(f"   Paused signals vs SPY/trade: {pct(pc['avg_vs_spy'])} at logged price, "
+              f"{pct(pc['avg_vs_spy_at_close'])} at close; random buys same days {pct(pc['random_avg_vs_spy'])} "
+              f"-> model vs random {pct(pc['extra_vs_random'])} "
+              f"(±{pc['standard_error_per_trade'] or 0:.1%} per trade, "
+              f"±{pc['standard_error_by_week'] or 0:.1%} by week)")
+            a, n = pc['allowed_by_live_rule_filters'], pc['not_allowed_by_live_rule_filters']
+            p(f"   Paused signals by live-rule filters (close-based SPY>200MA, VIX<=28): allowed {a['trades']} "
+              f"trades {pct(a['avg_vs_spy'])}, not allowed {n['trades']} trades {pct(n['avg_vs_spy'])}; "
+              f"re-chained allowed-only {pc['rechained_allowed_signals_only']['trades']} trades "
+              f"{pct(pc['rechained_allowed_signals_only']['avg_vs_spy'])}")
+            for w in pc['by_week']:
+                p(f"     {w['week']}: {w['trades']} trades {pct(w['avg_vs_spy'])} vs SPY, "
+                  f"random {pct(w['random_avg_vs_spy'])} ({w['signal_days']} signal days)")
+    except Exception as e:
+        p(f"   Paused-signal check failed (diagnostic only): {e}")
+
     # Deploy a model refit on all labelled data (all tickers, incl. the recent test period)
     p("⚡ Refitting on all data for deployment...")
     eval_best_iter = int(model.best_iteration)
@@ -465,6 +634,7 @@ def retrain_stocks():
                 'rule': 'one position per ticker, 12% trailing stop, +20% TP, 60-day max, SPY>200MA, VIX<=28; '
                         'has_edge needs >=50 trades and extra_vs_random >= 2 standard errors',
             },
+            'paused_signal_check': paused_check,   # diagnostic only (2026-12-20); nothing decides on it
             'buy_confidence': BUY_CONFIDENCE,
             'evaluation':    f"time split, test from {test_cut:%Y-%m-%d}, 90-day purge gap",
             'features':      len(STOCK_FEATURES),
