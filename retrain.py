@@ -386,6 +386,12 @@ def paused_signal_check(prices):
     rechained = _replay_signals([e for e in sigs if allowed(e['time'][:10])], prices, spy_c)
     signal_days = sorted({e['time'][:10] for e in sigs})
     rand = _random_buys(signal_days, prices, spy_c)
+    # Signals logged on days the market was shut (e.g. trader.py ran on Christmas Day 2026 and logged
+    # signals at the 24 Dec close). Both replays skip any day with no daily bar, so they never become
+    # trades here or in auto_adjust's forward test; this just makes that visible (2026-12-27).
+    trading_days = {d.strftime('%Y-%m-%d') for d in spy_c.index}
+    closed_days = [d for d in signal_days if pd.Timestamp(d) <= spy_c.index[-1] and d not in trading_days]
+    closed_set = set(closed_days)
 
     by_week, diffs = [], []
     for wk in sorted({week(tr['entry']) for tr in at_close} | {week(r['entry']) for r in rand}):
@@ -409,6 +415,13 @@ def paused_signal_check(prices):
                 'buys of all tickers at the close on the same signal days, like live_rule_test.',
         'first_signal': first, 'last_signal': max(e['time'] for e in sigs)[:10],
         'signals_logged': len(sigs), 'signal_days': len(signal_days),
+        'non_trading_days': {
+            'days': closed_days,
+            'signals': sum(e['time'][:10] in closed_set for e in sigs),
+            'trades_from_them': sum(tr['entry'] in closed_set for tr in trades)
+                                + sum(tr['entry'] in closed_set for tr in at_close),
+            'note': 'signals logged while the market was shut; skipped by every replay (no daily bar)',
+        },
         'trades': len(trades), 'closed': sum(tr['closed'] for tr in trades),
         'hit_tp': sum(tr['hit_tp'] for tr in trades),
         'avg_vs_spy': _avg([tr['vs_spy'] for tr in trades]),          # auto_adjust's number
@@ -576,6 +589,10 @@ def retrain_stocks():
             p(f"   Paused signals {pc['first_signal']} to {pc['last_signal']}: {pc['signals_logged']} logged on "
               f"{pc['signal_days']} days -> {pc['trades']} trades ({pc['closed']} finished, {pc['hit_tp']} hit TP) "
               f"on {pc['distinct_entry_days']} entry days in {pc['entry_weeks']} weeks")
+            nt = pc.get('non_trading_days') or {}
+            if nt.get('days'):
+                p(f"   Paused signals on market-closed days {', '.join(nt['days'])}: {nt['signals']} signals, "
+                  f"{nt['trades_from_them']} trades from them (skipped: no daily bar, so no effect on results)")
             p(f"   Paused signals vs SPY/trade: {pct(pc['avg_vs_spy'])} at logged price, "
               f"{pct(pc['avg_vs_spy_at_close'])} at close; random buys same days {pct(pc['random_avg_vs_spy'])} "
               f"-> model vs random {pct(pc['extra_vs_random'])} "

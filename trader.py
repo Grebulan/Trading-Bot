@@ -259,6 +259,38 @@ def fund_from_spy(needed, spy_state):
     print(f"  ⚠️  SPY sale not filled ({order.status}) — cancelled, skipping buy")
     return 0.0
 
+def market_shut_reason():
+    """Why the US stock market is shut for the rest of today (holiday, or past an early close),
+    or None if it trades today. Added 2026-12-27: run_trader_et.sh checks only the clock, so
+    trader.py ran on Christmas Day 2026 and logged BUY signals priced at the 24 Dec close.
+    Runs before the 09:30 open still go ahead (their orders queue for the open, as before).
+    If the calendar can't be read for a reason other than Alpaca being down, the run goes ahead."""
+    now_et = pd.Timestamp.now(tz='America/New_York')
+    day = now_et.strftime('%Y-%m-%d')
+    try:
+        sessions = api.get_calendar(start=day, end=day)
+    except alpaca_net.NETWORK_ERRORS:
+        raise                                  # handled in __main__: one line, no orders
+    except Exception as e:
+        print(f"  ⚠️  Market calendar check failed ({e}) — running anyway")
+        return None
+    for s in sessions:
+        raw = getattr(s, '_raw', None) or {}
+        s_day = str(raw.get('date') or '')[:10]
+        if not s_day:
+            print("  ⚠️  Market calendar answer unreadable — running anyway")
+            return None
+        if s_day != day:
+            continue
+        try:
+            hh, mm = (int(x) for x in str(raw.get('close', '')).split(':')[:2])
+        except ValueError:
+            return None                        # trading day, close time unreadable: run as normal
+        if (now_et.hour, now_et.minute) >= (hh, mm):
+            return f"market closed for the day at {hh:02d}:{mm:02d} ET"
+        return None
+    return f"no trading session on {day} (market holiday or weekend)"
+
 def run():
     # Strategy lab (2026-11-08): once lab.py promotes another champion, champion_trader.py trades
     # the stock account and this bot stands aside (including the SPY default)
@@ -269,6 +301,11 @@ def run():
         champion = 'legacy_ml'
     if champion != 'legacy_ml':
         print(f"👑 Champion is {champion} — champion_trader.py trades stocks; nothing to do")
+        return
+
+    shut = market_shut_reason()
+    if shut:
+        print(f"🛑 Stock market shut — {shut}. No signals logged, no orders.")
         return
 
     account = api.get_account()
